@@ -9,3 +9,5 @@
   3. **官网更新日志**：调用 `tools/sync_changelog.py` 将根目录 `更新记录.txt` 转换为 `changelog.html` 与 `data/changelog.json`，同步部署到官网。
   - 使用 `-CheckOnly` 做只读预检。
 - OCR、抠图、FFmpeg 按 GitHub 组件清单下载，组件包通过独立 Release 分发。
+
+官网首页及文档的交互脚本位于 `tools/website/js/`。独立更新网页交互时，将审查通过的脚本同步到站点同名 `js/` 目录。首页使用 `main.js`，用户文档与生成的更新日志共用 `docs.js`。可在窄屏视口检查首页终端是否稳定，并在更新日志滚动停止后确认正文位置保持不变。

@@ -412,8 +412,8 @@
                         <StackPanel x:Name="CustomHeaderTools" Grid.Column="2" Orientation="Horizontal"
                                     Spacing="8" VerticalAlignment="Center" Margin="0,4">
                             <Button x:Name="BtnTemplates" Content="模板" Classes="secondary"
-                                    Height="30" MinHeight="30" Padding="12,0" FontSize="12" Cursor="Hand" />
-                            <round:ContinuousBorder Classes="segmentedGroup" Height="30" MinHeight="30" MaxHeight="30" VerticalAlignment="Center">
+                                    Padding="12,0" FontSize="12" Cursor="Hand" />
+                            <round:ContinuousBorder Classes="segmentedGroup">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton x:Name="RadStepMode" GroupName="StepMode" Classes="segmented"
                                                  Content="流程编排" FontSize="12" IsChecked="True" Click="OnStepModeChanged" />

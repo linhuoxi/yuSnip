@@ -1138,6 +1138,7 @@ public partial class CaptureWindow : Window
         {
             case ShortcutHintState.IdleElementHover:
                 AddRow("左键拖框", "框选区域");
+                AddRow("Shift + 左键拖框", "框选正方形（1:1）");
                 AddRow("单击", "选中当前检测到的元素");
                 AddRow(F("capture.colorpicker", "C"), "复制光标处颜色");
                 AddRow("Shift", "切换取色格式（HEX / RGB）");

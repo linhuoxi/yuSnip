@@ -951,6 +951,7 @@ public sealed class CaptureSession
         bool isSpacePressed = false; // 框选时是否按住空格键平移选区
         bool spaceToggleArmed = true; // 空格切换"上次标注工具"的防重触发：仅首次按下生效，抬起后重新武装
         bool shiftPressedAlone = false; // Shift 是否单独按下（未与其他键组合）；单独松开时才切换放大镜色值格式
+        bool shiftDown = false;
 
         // 截图辅助线：光标位置（屏幕物理像素）与十字瞄准光标状态。
         // Alt 按住态不在此记状态位，改为按需读系统物理按键，见 IsAltDown()
@@ -3563,6 +3564,34 @@ public sealed class CaptureSession
         HandleDirection resizeDirection = HandleDirection.None;
         bool dragMovedPastThreshold = false; // 单击 vs 拖动判定
 
+        void UpdateNewSelection(System.Drawing.Point pointer, bool square)
+        {
+            if (isSpacePressed)
+            {
+                dragStartScreen.Offset(pointer.X - lastDragPointerScreen.X, pointer.Y - lastDragPointerScreen.Y);
+            }
+            lastDragPointerScreen = pointer;
+            int dx = pointer.X - dragStartScreen.X;
+            int dy = pointer.Y - dragStartScreen.Y;
+            if (square)
+            {
+                shiftDown = true;
+                shiftPressedAlone = false;
+                int side = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                if (frame != null)
+                {
+                    var bounds = frame.VirtualScreenRect;
+                    int roomX = dx < 0 ? dragStartScreen.X - bounds.Left : bounds.Right - dragStartScreen.X;
+                    int roomY = dy < 0 ? dragStartScreen.Y - bounds.Top : bounds.Bottom - dragStartScreen.Y;
+                    side = Math.Max(0, Math.Min(side, Math.Min(roomX, roomY)));
+                }
+                dx = dx < 0 ? -side : side;
+                dy = dy < 0 ? -side : side;
+            }
+            selection.SetRegion(new Rectangle(dragStartScreen.X + Math.Min(0, dx),
+                dragStartScreen.Y + Math.Min(0, dy), Math.Abs(dx), Math.Abs(dy)));
+        }
+
         /// <summary>
         /// 起手拖选区：<paramref name="screenPt"/>（屏幕物理像素）命中选区缩放带/手柄就进
         /// <c>ResizingHandle</c> 并返回 true。<b>两个派发点共用这一份</b>：工具未激活时的常规拖边，
@@ -4352,19 +4381,7 @@ public sealed class CaptureSession
                     }
                     if (dragMovedPastThreshold)
                     {
-                        if (isSpacePressed)
-                        {
-                            int dx = screenPt.X - lastDragPointerScreen.X;
-                            int dy = screenPt.Y - lastDragPointerScreen.Y;
-                            dragStartScreen = new System.Drawing.Point(dragStartScreen.X + dx, dragStartScreen.Y + dy);
-                        }
-                        lastDragPointerScreen = screenPt;
-
-                        int x = Math.Min(dragStartScreen.X, screenPt.X);
-                        int y = Math.Min(dragStartScreen.Y, screenPt.Y);
-                        int w = Math.Abs(screenPt.X - dragStartScreen.X);
-                        int h = Math.Abs(screenPt.Y - dragStartScreen.Y);
-                        selection.SetRegion(new Rectangle(x, y, w, h));
+                        UpdateNewSelection(screenPt, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
                     }
                     break;
 
@@ -4799,6 +4816,7 @@ public sealed class CaptureSession
             }
 
             dragStartScreen = screenPt;
+            lastDragPointerScreen = screenPt;
             dragMovedPastThreshold = false;
 
             if (hasManualSelection && selection.HasSelection)
@@ -5052,6 +5070,8 @@ public sealed class CaptureSession
             switch (mode)
             {
                 case InteractionMode.DraggingNew:
+                    if (dragMovedPastThreshold)
+                        UpdateNewSelection(window.WindowDipToScreenPoint(releaseDip), e.KeyModifiers.HasFlag(KeyModifiers.Shift));
                     if (dragMovedPastThreshold && selection.HasSelection)
                     {
                         hasManualSelection = true;
@@ -5347,7 +5367,10 @@ public sealed class CaptureSession
             // 色值格式切换挪到 KeyUp 且仅在单独按下时执行，避免 Shift+字母 工具键误触格式切换
             if (e.Key == Key.LeftShift || e.Key == Key.RightShift)
             {
-                shiftPressedAlone = true;
+                if (!shiftDown) shiftPressedAlone = (e.KeyModifiers & ~KeyModifiers.Shift) == 0;
+                shiftDown = true;
+                if (mode == InteractionMode.DraggingNew && dragMovedPastThreshold)
+                    UpdateNewSelection(lastDragPointerScreen, true);
                 // 作画手势进行中（含马赛克/聚光灯，此前只在鼠标移动的帧里清）这一下 Shift 是给锁方向用的，
                 // 不能再到松开时去翻放大镜的色值格式。
                 if (ShapeGestureInFlight()) shiftPressedAlone = false;
@@ -5641,6 +5664,10 @@ public sealed class CaptureSession
             // Shift 单独按下并松开：切换放大镜色值格式（HEX ↔ RGB）
             if (e.Key == Key.LeftShift || e.Key == Key.RightShift)
             {
+                shiftDown = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+                if (shiftDown) return;
+                if (!mouseDragPending && mode == InteractionMode.DraggingNew && dragMovedPastThreshold)
+                    UpdateNewSelection(lastDragPointerScreen, false);
                 if (ShapeGestureInFlight()) shiftPressedAlone = false;
                 if (activeAnnotationTool == AnnotationTool.Brush && drawingStroke)
                 {
