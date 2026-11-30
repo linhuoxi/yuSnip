@@ -812,7 +812,7 @@
                                     </controls:ContinuousBorder>
                                     <TextBlock x:Name="MagnifierColorText" Foreground="{DynamicResource SctTextPrimaryBrush}" FontSize="10"/>
                                 </StackPanel>
-                                <TextBlock x:Name="MagnifierHintText" Foreground="{DynamicResource SctTextPrimaryBrush}" FontSize="10" Opacity="0.7" Margin="0,1,0,0" Text="C复制。Shift切换格式。"/>
+                                <TextBlock x:Name="MagnifierHintText" Foreground="{DynamicResource SctTextPrimaryBrush}" FontSize="10" Opacity="0.7" Margin="0,1,0,0" Text="C复制。单按 Shift 切换格式。"/>
                             </StackPanel>
                         </controls:ContinuousBorder>
                     </Grid>

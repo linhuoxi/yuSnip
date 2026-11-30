@@ -621,9 +621,7 @@ public sealed class SelectionLayer : Control
         }
 
         // 2) 边框 + 手柄（仅在有有效正式选区且 ShowBorderAndHandles 时画）
-        if (!ShowBorderAndHandles) return;
-
-        IPen? borderPen = GetBorderPen();
+        IPen? borderPen = ShowBorderAndHandles ? GetBorderPen() : null;
         if (borderPen != null)
         {
             // 半像素偏移让 1px 线条画在像素正中（Avalonia 11.x 默认 PixelSnap 不一定开启）——
@@ -639,6 +637,7 @@ public sealed class SelectionLayer : Control
         // 移除选框四周 8 个手柄方块的视觉绘制，手柄及选区四周缩放交互逻辑仍完整保留在交互层（CaptureSession / SelectionState）。
         _ = HandleMinSize;
 #endif
+        DrawAimCursor(context, screenW, screenH);
     }
 
     /// <summary>DIP 折算系数；调用方没设置时按 1:1 处理，宁可预览偏大也不要画不出来。</summary>

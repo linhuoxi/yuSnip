@@ -6862,7 +6862,7 @@ public partial class SettingsWindow : Window
             Page = SettingsPage.Interact,
             Category = "交互与行为",
             Title = "十字准星",
-            Description = "跟随鼠标贯穿整屏的十字瞄准线，起框后自动消失。",
+            Description = "全屏十字线对准正在拖动的选区角，松开鼠标后收起。",
             Keywords = "zhunxing crosshair shizi 准星 十字线 瞄准 光标 贯穿 对齐",
             PrepareAction = () => SwitchTab(RadInteractTabCapture),
             GetTarget = () => RadCrosshairModeOff

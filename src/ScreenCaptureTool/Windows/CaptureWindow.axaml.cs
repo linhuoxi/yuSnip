@@ -1044,7 +1044,7 @@ public partial class CaptureWindow : Window
             Tip(BtnCancel, "capture.cancel", "取消");
 
             string colorPickerKey = map.TryGetValue("capture.colorpicker", out var cp) ? Services.BuiltinShortcutsStore.Format(cp) : "";
-            MagnifierHintText.Text = string.IsNullOrEmpty(colorPickerKey) ? "Shift切换格式。" : $"{colorPickerKey}复制。Shift切换格式。";
+            MagnifierHintText.Text = string.IsNullOrEmpty(colorPickerKey) ? "单按 Shift 切换格式。" : $"{colorPickerKey}复制。单按 Shift 切换格式。";
             UpdateShortcutHintText();
         }
         catch (Exception ex)
@@ -1865,9 +1865,13 @@ public partial class CaptureWindow : Window
         return new Rect(x, y, w, h);
     }
 
-    /// <summary>
-    /// 窗口 DIP 点 → 屏幕物理像素点（用于把鼠标事件位置喂给 AutoDetectController）。
-    /// </summary>
+    public Point ScreenPointToWindowDip(System.Drawing.Point screen)
+    {
+        double s = SafeScaling;
+        return new Point((screen.X - Position.X) / s, (screen.Y - Position.Y) / s);
+    }
+
+    /// <summary>窗口 DIP 点 → 屏幕物理像素点。</summary>
     public System.Drawing.Point WindowDipToScreenPoint(Point windowDip)
     {
         double s = SafeScaling;

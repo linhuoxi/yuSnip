@@ -1526,7 +1526,7 @@
                                             <Grid Classes="fieldRow" ColumnDefinitions="*,Auto">
                                                 <StackPanel Classes="fieldInfo" Grid.Column="0" VerticalAlignment="Center">
                                                     <TextBlock Text="十字准星" Classes="fieldLabel" />
-                                                    <TextBlock Text="跟随鼠标、贯穿整屏的十字线与瞄准光标，起框后自动消失。" Classes="fieldHint" />
+                                                    <TextBlock Text="全屏十字线对准正在拖动的选区角，松开鼠标后收起。" Classes="fieldHint" />
                                                 </StackPanel>
                                                 <controls:ContinuousBorder Grid.Column="1" Classes="segmentedGroup">
                                                     <StackPanel Orientation="Horizontal">

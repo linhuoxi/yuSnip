@@ -3563,6 +3563,10 @@ public sealed class CaptureSession
         Rectangle dragStartRect = default;
         HandleDirection resizeDirection = HandleDirection.None;
         bool dragMovedPastThreshold = false; // 单击 vs 拖动判定
+        System.Drawing.Point? squareCorner = null;
+
+        bool IsDraggingNewRectangle() =>
+            mode == InteractionMode.DraggingNew && dragMovedPastThreshold && !mouseDragPending;
 
         void UpdateNewSelection(System.Drawing.Point pointer, bool square)
         {
@@ -3588,8 +3592,16 @@ public sealed class CaptureSession
                 dx = dx < 0 ? -side : side;
                 dy = dy < 0 ? -side : side;
             }
+            squareCorner = square ? new System.Drawing.Point(dragStartScreen.X + dx, dragStartScreen.Y + dy) : null;
             selection.SetRegion(new Rectangle(dragStartScreen.X + Math.Min(0, dx),
                 dragStartScreen.Y + Math.Min(0, dy), Math.Abs(dx), Math.Abs(dy)));
+        }
+
+        void RefreshDragConstraint(bool square)
+        {
+            if (!IsDraggingNewRectangle() || square == squareCorner.HasValue) return;
+            UpdateNewSelection(lastDragPointerScreen, square);
+            UpdateSelectionVisualImmediate(selection.HasSelection ? selection.Region : null, false);
         }
 
         /// <summary>
@@ -3894,7 +3906,14 @@ public sealed class CaptureSession
                 || activeAnnotationTool != AnnotationTool.None || window.HasActiveTextEditing;
             bool wantLines = !suppressed && LinesRequested();
             bool wantCrosshair = !suppressed && CrosshairRequested();
-            if (!wantLines && !wantCrosshair)
+            bool dragging = IsDraggingNewRectangle() && !hasManualSelection && !suppressed;
+            var corner = dragging ? squareCorner : null;
+            // 与选框同一显示帧采样，最后一次移动即使紧跟上一帧也能显示正确像素。
+            if (dragging && frame != null)
+                UpdateMagnifier(window, corner ?? lastDragPointerScreen, frame, forceRefresh: true,
+                    squareRegion: corner.HasValue ? selection.Region : null);
+            bool wantAim = wantCrosshair || corner.HasValue;
+            if (!wantLines && !wantAim)
             {
                 HideGuidelines();
                 return;
@@ -3934,7 +3953,7 @@ public sealed class CaptureSession
 
             // 中心准星与十字瞄准光标：起框前跟随光标，按住拖拽拉框期间持续跟随鼠标活动角点辅助对齐；松手确立选区后收起
             bool canShowCrosshair = !hasManualSelection && (mode == InteractionMode.Idle || mode == InteractionMode.DraggingNew);
-            if (wantCrosshair && canShowCrosshair && TryResolveAimPoint(out System.Drawing.Point aimScreen))
+            if (wantAim && canShowCrosshair && TryResolveAimPoint(corner, out System.Drawing.Point aimScreen))
             {
                 long flushStartTicks = Stopwatch.GetTimestamp();
                 long nowMs = Environment.TickCount64;
@@ -3949,10 +3968,13 @@ public sealed class CaptureSession
                 }
                 crosshairLastApplyMs = nowMs;
 
-                var aimDip = new Avalonia.Point((aimScreen.X - ox) / s, (aimScreen.Y - oy) / s);
-                layer.Crosshair = aimDip;
+                var aimDip = window.ScreenPointToWindowDip(aimScreen);
                 layer.AimCursor = aimDip;
-                UpdateCrosshairSegments(aimScreen, s, ox, oy);
+                if (wantCrosshair)
+                {
+                    layer.Crosshair = aimDip;
+                    UpdateCrosshairSegments(aimScreen, s, ox, oy);
+                }
                 SetAimCursor(true);
 
                 long flushCostTicks = Stopwatch.GetTimestamp() - flushStartTicks;
@@ -3962,24 +3984,27 @@ public sealed class CaptureSession
             }
             else
             {
+                layer.AimCursor = null;
+                SetAimCursor(false);
+            }
+            if (!wantCrosshair || layer.AimCursor == null)
+            {
                 layer.Crosshair = null;
                 layer.CrosshairSegmentsV = null;
                 layer.CrosshairSegmentsH = null;
                 lastCrosshairAimX = null;
                 lastCrosshairAimY = null;
-                layer.AimCursor = null;
-                SetAimCursor(false);
             }
             guidelineShown = true;
             if (IsAltDown()) ArmGuidelineWatchdog();
         }
 
-        // 准星与瞄准光标的中心：优先用 PointerMoved 记下的点（与遮罩同帧），取不到再问系统光标
-        bool TryResolveAimPoint(out System.Drawing.Point pt)
+        // 优先使用约束后的选区角；悬停时使用最近一次输入位置，首帧从系统读取。
+        bool TryResolveAimPoint(System.Drawing.Point? corner, out System.Drawing.Point pt)
         {
-            if (guidelinePointerScreen.HasValue)
+            if ((corner ?? guidelinePointerScreen) is { } aim)
             {
-                pt = guidelinePointerScreen.Value;
+                pt = aim;
                 return true;
             }
             if (NativeMethods.GetCursorPos(out NativeMethods.POINT cp))
@@ -4419,7 +4444,7 @@ public sealed class CaptureSession
 
             if (showMagnifier && frame != null)
             {
-                UpdateMagnifier(window, dip, frame);
+                if (!IsDraggingNewRectangle()) UpdateMagnifier(window, screenPt, frame);
             }
             else
             {
@@ -5369,8 +5394,7 @@ public sealed class CaptureSession
             {
                 if (!shiftDown) shiftPressedAlone = (e.KeyModifiers & ~KeyModifiers.Shift) == 0;
                 shiftDown = true;
-                if (mode == InteractionMode.DraggingNew && dragMovedPastThreshold)
-                    UpdateNewSelection(lastDragPointerScreen, true);
+                RefreshDragConstraint(true);
                 // 作画手势进行中（含马赛克/聚光灯，此前只在鼠标移动的帧里清）这一下 Shift 是给锁方向用的，
                 // 不能再到松开时去翻放大镜的色值格式。
                 if (ShapeGestureInFlight()) shiftPressedAlone = false;
@@ -5480,7 +5504,9 @@ public sealed class CaptureSession
                     case "capture.colorpicker":
                         e.Handled = true;
                         var samplePoint = lastPointerScreen;
-                        if (samplePoint.IsEmpty && ScreenCaptureTool.Platform.NativeMethods.GetCursorPos(out var cp))
+                        if (IsDraggingNewRectangle() && squareCorner is { } corner && frame != null)
+                            samplePoint = ClampToFramePixel(corner, frame);
+                        else if (samplePoint.IsEmpty && NativeMethods.GetCursorPos(out var cp))
                             samplePoint = new System.Drawing.Point(cp.X, cp.Y);
                         CopyPointerColor(samplePoint);
                         return;
@@ -5666,8 +5692,7 @@ public sealed class CaptureSession
             {
                 shiftDown = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
                 if (shiftDown) return;
-                if (!mouseDragPending && mode == InteractionMode.DraggingNew && dragMovedPastThreshold)
-                    UpdateNewSelection(lastDragPointerScreen, false);
+                RefreshDragConstraint(false);
                 if (ShapeGestureInFlight()) shiftPressedAlone = false;
                 if (activeAnnotationTool == AnnotationTool.Brush && drawingStroke)
                 {
@@ -6075,7 +6100,7 @@ public sealed class CaptureSession
             }
             lastPointerScreen = window.WindowDipToScreenPoint(e.GetPosition(window));
             pathEditor.Move(e.GetPosition(window));
-            if (!pathEditor.IsClosed && frame != null) UpdateMagnifier(window, e.GetPosition(window), frame);
+            if (!pathEditor.IsClosed && frame != null) UpdateMagnifier(window, lastPointerScreen, frame);
             else HideMagnifier(window);
             if (pathPointerCaptured || !window.HasAnnotationTool) { window.Cursor = pathCursor; e.Handled = true; }
         }, RoutingStrategies.Tunnel);
@@ -7620,42 +7645,45 @@ public sealed class CaptureSession
         }
     }
 
-    private void UpdateMagnifier(CaptureWindow window, Avalonia.Point cursorCanvasPt, CapturedFrame frame)
+    // 选区的右、下边界可以落在最后一个像素之外，取色时统一指向最近的屏幕像素。
+    private static System.Drawing.Point ClampToFramePixel(System.Drawing.Point aim, CapturedFrame frame)
     {
+        var bounds = frame.VirtualScreenRect;
+        return new System.Drawing.Point(Math.Clamp(aim.X, bounds.Left, bounds.Right - 1),
+            Math.Clamp(aim.Y, bounds.Top, bounds.Bottom - 1));
+    }
+
+    private void UpdateMagnifier(CaptureWindow window, System.Drawing.Point aim, CapturedFrame frame,
+        bool forceRefresh = false, Rectangle? squareRegion = null)
+    {
+        var cursorCanvasPt = window.ScreenPointToWindowDip(aim);
         // 即使从拖动／其他更新入口到达，也不能在工具栏上重新显出取色器。
         if (window.IsOverlayPoint(cursorCanvasPt)) { HideMagnifier(window); return; }
         var host = window.MagnifierHost;
         if (host == null || window.MagnifierImage == null) return;
         if (frame.FullScreen == null) return;
 
-        double hostW = 152;
-        double hostH = 152;
-
-        double x = cursorCanvasPt.X + 10;
-        double y = cursorCanvasPt.Y + 10;
-
-        double cw = window.OverlayCanvas.Bounds.Width;
-        double ch = window.OverlayCanvas.Bounds.Height;
-
-        if (cw > 0 && ch > 0)
+        // 放大镜优先放在活动角外侧；靠近屏幕边缘时翻到有空间的一侧。
+        static double Place(double anchor, double size, double extent, bool before)
         {
-            if (x + hostW > cw) x = cursorCanvasPt.X - hostW - 10;
-            if (y + hostH > ch) y = cursorCanvasPt.Y - hostH - 10;
-            if (x < 0) x = 0;
-            if (y < 0) y = 0;
+            double near = anchor - size - 10;
+            double far = anchor + 10;
+            bool useNear = before ? near >= 0 : extent > 0 && far + size > extent;
+            double position = useNear ? near : far;
+            return extent > 0 ? Math.Clamp(position, 0, Math.Max(0, extent - size)) : Math.Max(0, position);
         }
-
-        Avalonia.Controls.Canvas.SetLeft(host, x);
-        Avalonia.Controls.Canvas.SetTop(host, y);
-
         if (!host.IsVisible) host.IsVisible = true;
+        if (!host.IsMeasureValid) host.Measure(Avalonia.Size.Infinity);
+        var canvas = window.OverlayCanvas.Bounds;
+        Avalonia.Controls.Canvas.SetLeft(host, Place(cursorCanvasPt.X, host.DesiredSize.Width, canvas.Width, aim.X == squareRegion?.Left));
+        Avalonia.Controls.Canvas.SetTop(host, Place(cursorCanvasPt.Y, host.DesiredSize.Height, canvas.Height, aim.Y == squareRegion?.Top));
 
         long now = Environment.TickCount64;
         long dt = unchecked(now - _magnifierLastUpdateTick);
-        if (_magnifierLastUpdateTick != 0 && dt >= 0 && dt < 15) return;
+        if (!forceRefresh && _magnifierLastUpdateTick != 0 && dt >= 0 && dt < 15) return;
         _magnifierLastUpdateTick = now;
 
-        var screenPt = window.PointToScreen(cursorCanvasPt);
+        var screenPt = ClampToFramePixel(aim, frame);
         int sx = screenPt.X;
         int sy = screenPt.Y;
 
@@ -7665,12 +7693,10 @@ public sealed class CaptureSession
         int l = sx - half - frame.VirtualScreenRect.X;
         int t = sy - half - frame.VirtualScreenRect.Y;
 
-        if (l < 0) l = 0;
-        if (t < 0) t = 0;
-        if (l + sizePx > frame.FullScreen.Width) l = frame.FullScreen.Width - sizePx;
-        if (t + sizePx > frame.FullScreen.Height) t = frame.FullScreen.Height - sizePx;
-
-        if (l < 0 || t < 0 || l + sizePx > frame.FullScreen.Width || t + sizePx > frame.FullScreen.Height) return;
+        // 截断采样范围时，在预览中保留对应的空白，使中心十字仍对准目标像素。
+        var rect = Rectangle.Intersect(new Rectangle(l, t, sizePx, sizePx),
+            new Rectangle(0, 0, frame.FullScreen.Width, frame.FullScreen.Height));
+        if (rect.Width <= 0 || rect.Height <= 0) return;
 
         if (_magnifierBitmap == null || _magnifierBitmap.PixelSize.Width != sizePx)
         {
@@ -7685,17 +7711,18 @@ public sealed class CaptureSession
 
         try
         {
-            var rect = new System.Drawing.Rectangle(l, t, sizePx, sizePx);
+            if (rect.Width != sizePx || rect.Height != sizePx) Array.Clear(_magnifierPixelBuffer!);
             var bmpData = frame.FullScreen.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             try
             {
                 int stride = bmpData.Stride;
                 IntPtr scan0 = bmpData.Scan0;
 
-                for (int i = 0; i < sizePx; i++)
+                for (int i = 0; i < rect.Height; i++)
                 {
                     IntPtr srcRow = IntPtr.Add(scan0, i * stride);
-                    System.Runtime.InteropServices.Marshal.Copy(srcRow, _magnifierPixelBuffer!, i * sizePx * 4, sizePx * 4);
+                    int dest = ((rect.Top - t + i) * sizePx + rect.Left - l) * 4;
+                    System.Runtime.InteropServices.Marshal.Copy(srcRow, _magnifierPixelBuffer!, dest, rect.Width * 4);
                 }
             }
             finally
