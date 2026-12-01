@@ -5,6 +5,7 @@
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot 'ReleaseHash.ps1')
 $repository = 'yusnip/yuSnip'
 $api = "https://api.github.com/repos/$repository"
 $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'yuSnip-release' }
@@ -124,7 +125,7 @@ try {
     if ($needBinary) {
         Write-Host "[官网软件本体] 正在构建 Website 渠道 v$version ..."
         $pkg = Build-WebsitePackage $commit $work $version
-        $exeHash = (Get-FileHash -LiteralPath $pkg.Exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        $exeHash = Get-ReleaseSha256 -LiteralPath $pkg.Exe
         $v = [version]$version
         $manifest = [ordered]@{
             name         = 'yuSnip'

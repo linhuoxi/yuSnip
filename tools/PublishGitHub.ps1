@@ -2,6 +2,7 @@
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot 'ReleaseHash.ps1')
 $repository = 'yusnip/yuSnip'
 $api = "https://api.github.com/repos/$repository"
 $releaseBase = "https://github.com/$repository/releases"
@@ -82,7 +83,7 @@ function Build-GitHubPackage($commit, $work, $expectedVersion) {
 
 function Add-ReleaseAsset($release, $path, $contentType, $requestHeaders) {
     $name = [IO.Path]::GetFileName($path)
-    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hash = Get-ReleaseSha256 -LiteralPath $path
     $asset = Invoke-RestMethod -Uri "https://uploads.github.com/repos/$repository/releases/$($release.id)/assets?name=$name" `
         -Method Post -Headers $requestHeaders -InFile $path -ContentType $contentType -UseBasicParsing -TimeoutSec 600
     if ($asset.state -ne 'uploaded' -or $asset.digest -ne "sha256:$hash") { throw "公开附件 $name 上传校验失败。" }
@@ -141,7 +142,7 @@ try {
         $deps = Join-Path $work 'deps.json'
         $publicDeps = $latest.assets | Where-Object name -eq 'deps.json' | Select-Object -First 1
         Invoke-WebRequest -Uri "$releaseBase/download/$($latest.tag_name)/deps.json" -OutFile $deps -UseBasicParsing -TimeoutSec 30
-        if ($publicDeps.digest -ne ('sha256:' + (Get-FileHash -LiteralPath $deps -Algorithm SHA256).Hash.ToLowerInvariant())) {
+        if ($publicDeps.digest -ne ('sha256:' + (Get-ReleaseSha256 -LiteralPath $deps))) {
             throw '公开版组件清单校验失败。'
         }
     }
