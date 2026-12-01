@@ -29,10 +29,9 @@ namespace ScreenCaptureTool.Services
         public const string GroupSticker = "sticker";
         /// <summary>录屏会话键（2026-09-29 建组）。此前录屏的键散在三套机制里
         /// （全局动作 F9 ／ 会话内临时全局键 F10·F11 ／ 低级钩子 Ctrl+Del·Esc），
-        /// 设置页连一个"录屏"分组都没有。本组收录屏控制键，快速启停从选中录屏工具时生效；
+        /// 设置页连一个"录屏"分组都没有。本组只收录屏控制键；快速启停由区域截图功能统一处理；
         /// F9 属"全局动作"，仍留在 actions.ini 那套里，不重复登记。</summary>
         public const string GroupRecord = "record";
-        public const string RecordToggleId = "record.toggle";
 
         /// <summary>锁死项：进目录只为"看得见"，界面不给改、文件覆盖项也不认。
         /// 为什么锁这两条——<c>record.cancel</c> 的 Esc 在低级钩子里是<b>放行不吞键</b>的
@@ -162,8 +161,7 @@ namespace ScreenCaptureTool.Services
 
             // 录屏会话键（2026-09-29 建组）。默认值与旧实现逐字相同 ⇒ 没动过的用户行为零变化。
             // 生效域＝"录制会话期间"（倒计时＋录制中），随录制开始临时注册、结束即卸载，
-            // 快速启停提前到选中录屏工具时注册，因此也检查截图组占用；其余控制键仍按组判重。
-            (RecordToggleId,        "快速启停录屏",      GroupRecord, KeyModifiers.None, Key.None),
+            // 快速启停属于区域截图功能的上下文行为，不另设键位；旧 record.toggle 覆盖项加载时自然忽略。
             ("record.pause",        "暂停 / 继续录制",  GroupRecord, KeyModifiers.None, Key.F10),
             ("record.stop",         "完成录制（进预览）", GroupRecord, KeyModifiers.None, Key.F11),
             ("record.restart",      "重新录制（本段作废）", GroupRecord, KeyModifiers.None, Key.F8),
@@ -243,9 +241,7 @@ namespace ScreenCaptureTool.Services
         public static bool Conflicts(BuiltinShortcut first, BuiltinShortcut second)
         {
             if (first.ModifierOnly || second.ModifierOnly || first.Key == Key.None || second.Key == Key.None
-                || (first.Group != second.Group
-                    && !(first.Id == RecordToggleId && second.Group == GroupCapture)
-                    && !(second.Id == RecordToggleId && first.Group == GroupCapture))) return false;
+                || first.Group != second.Group) return false;
             bool Picker(BuiltinShortcut value) => value.Id is "sticker.pickcopy" or "sticker.pickformat";
             if (Picker(first) != Picker(second)) return false;
             return Matches(first, second.Key, second.Modifiers) || Matches(second, first.Key, first.Modifiers);
@@ -488,7 +484,6 @@ namespace ScreenCaptureTool.Services
         /// <summary>格式化为展示文本（按绑定）。</summary>
         public static string Format(BuiltinShortcut sc)
         {
-            if (sc.Id == RecordToggleId && sc.Key == Key.None) return "未设置";
             if (sc.ModifierOnly) return sc.Modifiers switch
             {
                 KeyModifiers.Control => "Ctrl", KeyModifiers.Alt => "Alt", KeyModifiers.Shift => "Shift", _ => "未绑定",

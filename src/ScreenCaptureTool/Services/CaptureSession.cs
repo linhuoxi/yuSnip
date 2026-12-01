@@ -209,61 +209,18 @@ public sealed class CaptureSession
     private volatile bool _recordToolSelected;
     private volatile bool _recordStarting;
     private bool _recordPreparing;
-    private IntPtr _recordShortcutWindow;
+    private IntPtr _recordActionWindow;
     private Action? _startRecordFromSelection;
-    private Action? _detachRecordShortcut;
-    private BuiltinShortcutsStore.BuiltinShortcut? _recordShortcutBinding;
-    private IDisposable? _recordShortcutRegistration;
-    private bool _recordShortcutSuspended;
-    // 注册入口可替换，离线自测核对会话生命周期而不占用真实系统按键。
-    internal Func<Action, KeyModifiers, Key, IDisposable?> RecordingShortcutRegistrar = RegisterRecordingShortcut;
-
-    internal bool CanHandleCaptureRecordingShortcut => CanHandleRecordingShortcut
-        && (_recordShortcutBinding == null || _recordShortcutBinding.Key == Key.None);
-
-    internal void SetRecordingShortcutSuspended(bool suspended)
-    {
-        _recordShortcutSuspended = suspended;
-        UpdateRecordingShortcutRegistration();
-    }
-
-    private void UpdateRecordingShortcutRegistration()
-    {
-        if (!CanHandleRecordingShortcut || _recordShortcutSuspended || _recordShortcutBinding?.Key is null or Key.None)
-        {
-            _recordShortcutRegistration?.Dispose();
-            _recordShortcutRegistration = null;
-            return;
-        }
-        _recordShortcutRegistration ??= RecordingShortcutRegistrar(() => Dispatcher.UIThread.Post(() =>
-        {
-            if (Application.Current is App app && app.GlobalHotkeysSuspended) return;
-            if (!_recordShortcutSuspended && CanHandleRecordingShortcut) TryHandleRecordingShortcut();
-        }, DispatcherPriority.Input), _recordShortcutBinding.Modifiers, _recordShortcutBinding.Key);
-    }
-
-    private static IDisposable? RegisterRecordingShortcut(Action callback, KeyModifiers modifiers, Key key)
-    {
-        var manager = new ScreenCaptureTool.Core.HotKeyManager(callback, 0x5954);
-        try
-        {
-            if (manager.Register(BuiltinShortcutsStore.WinModifiersOf(modifiers), BuiltinShortcutsStore.VirtualKeyOf(key)))
-                return manager;
-            AppLogger.Warn("CaptureSession: 快速启停录屏快捷键注册失败，错误码=" + manager.LastRegisterError);
-        }
-        catch (Exception ex) { AppLogger.Error("CaptureSession: 快速启停录屏快捷键注册失败", ex); }
-        manager.Dispose();
-        return null;
-    }
+    private Action? _detachRecordAction;
 
     // 钩子线程只读取布尔快照；工具状态与实际执行仍在 UI 线程处理。
-    internal bool CanHandleRecordingShortcut => _recordToolSelected || _recordStarting;
+    internal bool CanHandleRecordingAction => _recordToolSelected || _recordStarting;
 
-    internal bool CanHandleRecordingShortcutInWindow(IntPtr window) => _recordStarting
+    internal bool CanHandleRecordingActionInWindow(IntPtr window) => _recordStarting
         || (_recordToolSelected && window != IntPtr.Zero
-            && window == System.Threading.Volatile.Read(ref _recordShortcutWindow));
+            && window == System.Threading.Volatile.Read(ref _recordActionWindow));
 
-    internal bool TryHandleRecordingShortcut()
+    internal bool TryHandleRecordingAction()
     {
         if (_recordPreparing) return true;
         // 真正开录后截图窗口已关闭，会话仍等待成片；只控制本会话启动的录屏。
@@ -778,11 +735,11 @@ public sealed class CaptureSession
             _detachMouseGesture?.Invoke();
             _detachMouseGesture = _refreshMouseGesture = null;
             _activeWindow = null; // 会话结束，热键注入入口失效
-            _detachRecordShortcut?.Invoke();
-            _detachRecordShortcut = _startRecordFromSelection = null;
+            _detachRecordAction?.Invoke();
+            _detachRecordAction = _startRecordFromSelection = null;
             _recordToolSelected = _recordStarting = false;
             _recordPreparing = false;
-            System.Threading.Interlocked.Exchange(ref _recordShortcutWindow, IntPtr.Zero);
+            System.Threading.Interlocked.Exchange(ref _recordActionWindow, IntPtr.Zero);
             teardownStarted = true; // 两条看门狗自此失效：窗口归这里独家收尾
             try { maskAbandonedGuard.Dispose(); } catch { }
             try
@@ -2020,21 +1977,14 @@ public sealed class CaptureSession
             SettleSuccess(new CaptureCompletion(final.Value, CaptureCompletionAction.LongScroll, axis: axis));
         }
 
-        void SyncRecordShortcut(object? sender, EventArgs args)
+        void SyncRecordAction(object? sender, EventArgs args)
         {
-            System.Threading.Interlocked.Exchange(ref _recordShortcutWindow, window.GetWindowHwnd());
+            System.Threading.Interlocked.Exchange(ref _recordActionWindow, window.GetWindowHwnd());
             _recordToolSelected = window.ActiveToolKey == "Record";
-            UpdateRecordingShortcutRegistration();
         }
-        _recordShortcutBinding = BuiltinShortcutsStore.LoadGroupMap(BuiltinShortcutsStore.GroupRecord)[BuiltinShortcutsStore.RecordToggleId];
-        window.ActiveToolChanged += SyncRecordShortcut;
-        SyncRecordShortcut(null, EventArgs.Empty);
-        _detachRecordShortcut = () =>
-        {
-            window.ActiveToolChanged -= SyncRecordShortcut;
-            _recordShortcutRegistration?.Dispose();
-            _recordShortcutRegistration = null;
-        };
+        window.ActiveToolChanged += SyncRecordAction;
+        SyncRecordAction(null, EventArgs.Empty);
+        _detachRecordAction = () => window.ActiveToolChanged -= SyncRecordAction;
 
         /// <summary>稿1 校验提示：钉黑胶囊 toast（复用 StickerToastWindow，锚在遮罩窗中央）。</summary>
         void ShowRecordMessage(string message)

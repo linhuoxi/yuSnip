@@ -2747,21 +2747,6 @@ public partial class SettingsWindow : Window
                 : hasConflict ? "此组合已被" + Services.BuiltinShortcutsStore.FindConflict(sc, _builtinShortcutsDraft, _actionsDraft)
                     + "占用，点击重新录制" : "点击重新录制快捷键");
             chip.Click += OnBuiltinShortcutChipClick;
-            if (sc.Id == Services.BuiltinShortcutsStore.RecordToggleId)
-            {
-                ToolTip.SetTip(chip, "点击录制；留空时沿用区域截图快捷键，没有区域截图动作则不启用。右键可清空。");
-                var clear = new MenuItem { Header = "清空（沿用区域截图）" };
-                clear.Click += (_, _) =>
-                {
-                    sc.Key = Key.None; sc.Modifiers = KeyModifiers.None;
-                    _recordingBuiltin = null;
-                    AutoSaveBuiltinShortcuts();
-                    ResumeGlobalHotkeysAfterRecording();
-                    UpdateBuiltinRecordingTip(null);
-                    RenderBuiltinShortcutList();
-                };
-                chip.ContextMenu = new ContextMenu { ItemsSource = new[] { clear } };
-            }
         }
 
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
@@ -2915,12 +2900,6 @@ public partial class SettingsWindow : Window
                 if (IsModifierKey(e.Key)) return;
                 candidate.Modifiers = e.KeyModifiers;
                 candidate.Key = e.Key;
-            }
-            if (sc.Id == Services.BuiltinShortcutsStore.RecordToggleId
-                && Services.BuiltinShortcutsStore.VirtualKeyOf(candidate.Key) == 0)
-            {
-                ShowError("此按键暂不支持录屏快速启停，请换一个快捷键（Esc 取消）。");
-                return;
             }
             string? conflict = Services.BuiltinShortcutsStore.FindConflict(candidate, _builtinShortcutsDraft, _actionsDraft);
             if (conflict != null)

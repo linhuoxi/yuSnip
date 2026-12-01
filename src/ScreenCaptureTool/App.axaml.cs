@@ -39,7 +39,7 @@ public partial class App : Application
     private KeyGesture? _stickerHotKeyGesture = new KeyGesture(Key.F3);
     /// <summary>当前正在运行的截图会话（RunCaptureAsync 期间非空）。供 F3 注入用。</summary>
     private volatile CaptureSession? _activeSession;
-    private volatile string[] _captureShortcutActionIds = [];
+    private volatile string[] _plainCaptureActionIds = [];
     /// <summary>启动时准备、第一次截图独占的一次性窗口；不存放任何旧截图内容。</summary>
     private CaptureWindow? _preparedCaptureWindow;
     private Task<Avalonia.Media.Imaging.WriteableBitmap?>? _capturePipelineWarmup;
@@ -786,7 +786,7 @@ public partial class App : Application
             _actions = new System.Collections.Generic.List<ActionDefinition>();
         }
 
-        _captureShortcutActionIds = _actions.Where(a => a.Enabled && a.HasHotKey && IsPlainCaptureAction(a)).Select(a => a.Id).ToArray();
+        _plainCaptureActionIds = _actions.Where(a => a.Enabled && IsPlainCaptureAction(a)).Select(a => a.Id).ToArray();
         var seenBindings = new System.Collections.Generic.HashSet<long>();
         foreach (ActionDefinition action in _actions)
         {
@@ -857,17 +857,17 @@ public partial class App : Application
     {
         _mouseActions ??= new GlobalMouseActionService(
             (action, gesture) => Dispatcher.UIThread.Post(() => RunMouseAction(action, gesture), DispatcherPriority.Input),
-            action => !_captureRunning && !_hotkeysSuspended
-                && (action.MouseTrigger == ActionMouseTrigger.Click || !RecordFlow.IsBusy),
+            action => CanDispatchAction(action)
+                && (action.MouseTrigger == ActionMouseTrigger.Click || (!_captureRunning && !RecordFlow.IsBusy)),
             dispatchKeyboard: binding => Dispatcher.UIThread.Post(() =>
             {
                 var action = _actions.Find(a => a.Id == binding.Id && a.Enabled
                     && a.HotKeyModifiers == binding.HotKeyModifiers && a.HotKeyVirtualKey == binding.HotKeyVirtualKey);
-                if (action != null && CanDispatchKeyboardAction(action)) RunActionById(action.Id);
+                if (action != null && CanDispatchAction(action)) RunActionById(action.Id);
             }, DispatcherPriority.Input),
-            canStartKeyboard: CanDispatchKeyboardAction,
+            canStartKeyboard: CanDispatchAction,
             allowKeyboardInOwnWindow: window => !_hotkeysSuspended
-                && _activeSession?.CanHandleRecordingShortcutInWindow(window) == true);
+                && _activeSession?.CanHandleRecordingActionInWindow(window) == true);
         return _mouseActions;
     }
 
@@ -883,7 +883,7 @@ public partial class App : Application
             && a.MouseModifiers == binding.MouseModifiers && a.MouseButton == binding.MouseButton
             && a.MousePrefixKey == binding.MousePrefixKey
             && a.MouseTrigger == binding.MouseTrigger && a.Script == binding.Script);
-        if (action == null || _captureRunning || _hotkeysSuspended
+        if (action == null || !CanDispatchAction(action)
             || gesture?.Read().Cancelled == true)
         {
             gesture?.Cancel();
@@ -917,7 +917,6 @@ public partial class App : Application
     {
         if (_hotkeysSuspended) return;
         _hotkeysSuspended = true;
-        _activeSession?.SetRecordingShortcutSuspended(true);
 
         // 附加组合暂停识别、清理候选并等待已有配对；保留监听位置，不与第三方反复争先后顺序。
         try { _mouseActions?.SetRecordingPaused(true); }
@@ -947,7 +946,6 @@ public partial class App : Application
     {
         if (!_hotkeysSuspended) return;
         _hotkeysSuspended = false;
-        _activeSession?.SetRecordingShortcutSuspended(false);
 
         // 重新注册动作热键（含旧式截图/贴图热键，因为它们也走 actions.ini）
         RegisterActionHotkeys();
@@ -957,29 +955,23 @@ public partial class App : Application
 
     internal static bool IsPlainCaptureAction(ActionDefinition action) =>
         ScriptExecutor.TryParse(action.Script, out var calls, out _, validateOrder: false)
-        && calls.Count == 1 && calls[0].Method is "screenshot" or "screenshotandedit"
-        && calls[0].Arguments.Length == 0;
+        && calls.Count == 1 && calls[0].IsInteractiveScreenShot;
 
     // 只读 UI 发布的动作 ID 和录屏状态；低级钩子中不解析脚本、不读取控件。
-    internal bool CanDispatchKeyboardAction(ActionDefinition action) => !_hotkeysSuspended
-        && (!_captureRunning || (_activeSession?.CanHandleCaptureRecordingShortcut == true
-            && Array.IndexOf(_captureShortcutActionIds, action.Id) >= 0));
-
-    internal bool TryHandleRecordingCaptureShortcut(ActionDefinition action) => _captureRunning
-        && !_hotkeysSuspended && IsPlainCaptureAction(action)
-        && _activeSession?.CanHandleCaptureRecordingShortcut == true
-        && _activeSession?.TryHandleRecordingShortcut() == true;
+    internal bool CanDispatchAction(ActionDefinition action) => !_hotkeysSuspended
+        && (!_captureRunning || (_activeSession?.CanHandleRecordingAction == true
+            && Array.IndexOf(_plainCaptureActionIds, action.Id) >= 0));
 
     /// <summary>按 Id 执行动作（热键分发路径，已在 UI 线程）。</summary>
     public void RunActionById(string actionId)
     {
+        if (_hotkeysSuspended) return;
         ActionDefinition? action = null;
         foreach (ActionDefinition a in _actions)
         {
             if (a.Id == actionId) { action = a; break; }
         }
         if (action == null || !action.Enabled) return;
-        if (TryHandleRecordingCaptureShortcut(action)) return;
         AppLogger.Info("App: 动作热键触发「" + action.Name + "」");
         RunScript(ActionStepCatalog.ExecutionScript(action));
     }
@@ -1842,8 +1834,17 @@ public partial class App : Application
 
     public async Task<bool> RunCaptureAsync(string? scriptAction = null, MouseActionGesture? mouseGesture = null,
         Action<System.Drawing.Bitmap, System.Drawing.Rectangle>? capturedImage = null, bool suppressCaptureStroke = false,
-        ScreenCaptureTool.Core.Scripting.ActionCaptureOptions captureOverrides = default)
+        ScreenCaptureTool.Core.Scripting.ActionCaptureOptions captureOverrides = default, bool allowRecordingControl = true)
     {
+        // 区域截图的上下文行为统一在功能入口处理，快捷键、托盘、命令与脚本共用。
+        // 带后续处理的截图和多步骤动作仍保持原本语义，不借用录屏启停。
+        if (allowRecordingControl && string.IsNullOrEmpty(scriptAction) && capturedImage == null
+            && _activeSession?.CanHandleRecordingAction == true
+            && _activeSession.TryHandleRecordingAction())
+        {
+            mouseGesture?.Cancel();
+            return true;
+        }
         if (_captureRunning)
         {
             AppLogger.Warn("App.RunCaptureAsync: 截图会话已在运行，忽略重复触发");
@@ -2136,7 +2137,8 @@ public partial class App : Application
         {
             AppLogger.Info("App.RunScript: 开始执行脚本");
             if (!ScriptExecutor.TryParse(script, out var calls, out string error)) throw new ArgumentException(error);
-            using var env = new AppScriptEnv(mouseGesture, calls.Count(call => !call.IsWait) > 1);
+            using var env = new AppScriptEnv(mouseGesture, calls.Count(call => !call.IsWait) > 1,
+                allowCaptureRecordingControl: calls.Count == 1);
             return await ScriptExecutor.ExecuteAsync(script, env);
         }
         catch (Exception ex)
@@ -2197,11 +2199,14 @@ public partial class App : Application
     {
         private readonly MouseActionGesture? _mouseGesture;
         private readonly bool _clipboardOnly;
+        private readonly bool _allowCaptureRecordingControl;
         private ActionWorkflowContext? _workflow;
-        public AppScriptEnv(MouseActionGesture? mouseGesture = null, bool clipboardOnly = false)
+        public AppScriptEnv(MouseActionGesture? mouseGesture = null, bool clipboardOnly = false,
+            bool allowCaptureRecordingControl = false)
         {
             _mouseGesture = mouseGesture;
             _clipboardOnly = clipboardOnly;
+            _allowCaptureRecordingControl = allowCaptureRecordingControl;
         }
         private Task<bool> _pendingOperation = Task.FromResult(true);
         private uint? _expectedClipboard;
@@ -2241,7 +2246,8 @@ public partial class App : Application
             Queue(async () =>
             {
                 uint before = NativeMethods.GetClipboardSequenceNumber();
-                bool completed = await ((App)Application.Current!).RunCaptureAsync(action, _mouseGesture);
+                bool completed = await ((App)Application.Current!).RunCaptureAsync(action, _mouseGesture,
+                    allowRecordingControl: _allowCaptureRecordingControl);
                 if (completed && string.Equals(action, "Copy", StringComparison.OrdinalIgnoreCase))
                 {
                     uint after = NativeMethods.GetClipboardSequenceNumber();
@@ -2433,7 +2439,8 @@ public partial class App : Application
                 scriptAction: null,
                 mouseGesture: _mouseGesture,
                 suppressCaptureStroke: options.WithoutStroke,
-                captureOverrides: options));
+                captureOverrides: options,
+                allowRecordingControl: _allowCaptureRecordingControl));
         }
 
         public void LongScroll(string? axis = null)

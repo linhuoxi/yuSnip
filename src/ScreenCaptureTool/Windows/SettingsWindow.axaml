@@ -1989,7 +1989,8 @@
                                 <StackPanel x:Name="PnlViewRecord" Spacing="10" IsVisible="False">
                                     <controls:ContinuousBorder Classes="card">
                                         <StackPanel Spacing="8">
-                                            <TextBlock Text="快速启停在选中录屏工具后生效，留空沿用区域截图快捷键；右键键帽可清空。其他控制键在录制期间生效，结束即释放。全局「开始录制」快捷键在「全局动作」中修改。" Classes="cardDesc" />
+                                            <TextBlock Text="选中录屏工具后，再次调用「区域截图」可开始录制；录制或暂停时再次调用可完成录制，倒计时中再次调用可取消倒计时。支持快捷键、命令行等入口，无需单独设置启停键。" Classes="cardDesc" />
+                                            <TextBlock Text="以下控制键在录制期间生效，结束即释放。全局「开始录制」快捷键在「全局动作」中修改。" Classes="cardDesc" />
                                             <StackPanel x:Name="RecordShortcutGroupPanel" Spacing="6" />
                                         </StackPanel>
                                     </controls:ContinuousBorder>

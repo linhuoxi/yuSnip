@@ -13,6 +13,7 @@
     <ProjectReference Include="..\ScreenCaptureTool.Platform\ScreenCaptureTool.Platform.csproj" />
     <InternalsVisibleTo Include="HdrCaptureProbe" />
     <InternalsVisibleTo Include="SettingsThemeProbe" />
+    <InternalsVisibleTo Include="RecordingControlChecks" />
   </ItemGroup>
 
   <ItemGroup>

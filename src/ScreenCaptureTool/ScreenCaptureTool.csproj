@@ -82,6 +82,7 @@
     <InternalsVisibleTo Include="TestApp" />
     <InternalsVisibleTo Include="SettingsThemeProbe" />
     <InternalsVisibleTo Include="PrefixKeyProbe" />
+    <InternalsVisibleTo Include="RecordingControlChecks" />
     <AvaloniaResource Include="Assets/**" />
   </ItemGroup>
 
